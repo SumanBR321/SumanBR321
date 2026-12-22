@@ -7,8 +7,6 @@ import datetime as dt, json, os, random, sys, urllib.error, urllib.request
 from collections import Counter
 from pathlib import Path
 
-from cat import CSS as CAT_CSS, POSES
-
 # ---------- edit these ----------
 USER = "SumanBR321"
 NAME = "SUMAN B R"
@@ -23,6 +21,7 @@ SLEEP_AFTER = 10  # days without a contribution before the cat naps
 
 HERE = Path(__file__).parent
 G = json.loads((HERE / "glyphs.json").read_text(encoding="utf-8"))
+ART = json.loads((HERE / "cat.json").read_text(encoding="utf-8"))
 BG, LINE, DIM, TEXT, SAND, GREEN, AMBER, RUST, BLUE, ROSE = (
     "#0d1117", "#262c33", "#8a8577", "#b5ae9c", "#dccda6", "#86bb86", "#dba94f", "#d27f61", "#7fa9c4", "#c08aa6")
 HEAT = ["#1a2026", "#2b4a3a", "#477a55", "#86b06a", "#d3cf74"]
@@ -287,11 +286,11 @@ class Cat:
         T, css = c.t, []
         pc = lambda t: f"{min(max(t / T, 0), 1) * 100:.3f}%"
 
-        def steps(name, spans):
+        def steps(name, spans, T=T, secs=T):
             ks = {0.0: 0}
             for a, b in spans: ks[round(b / T * 100, 3)] = 0
             for a, b in spans: ks[round(a / T * 100, 3)] = 1
-            css.append(f"@keyframes {name}{{{''.join(f'{k}%{{opacity:{v}}}' for k, v in sorted(ks.items()))}}}.{name}{{animation:{name} {T:.2f}s step-end infinite}}")
+            css.append(f"@keyframes {name}{{{''.join(f'{k}%{{opacity:{v}}}' for k, v in sorted(ks.items()))}}}.{name}{{animation:{name} {secs:.2f}s step-end infinite}}")
         for i, (col, on, off, colour) in enumerate(c.cells):  # a flat fill, exactly the size of the cell
             s.add(f'<rect class="q{i}" opacity="0" x="{c.x0 + col * c.step:.1f}" y="{y0}" width="12" height="12" rx="2" fill="{colour}"/>')
             css.append(f"@keyframes q{i}{{0%,{pc(on)}{{opacity:0}}{pc(on + .15)},{pc(off)}{{opacity:1}}{pc(off + .3)},100%{{opacity:0}}}}.q{i}{{animation:q{i} {T:.2f}s linear infinite}}")
@@ -302,14 +301,35 @@ class Cat:
         css.append("@keyframes zz{0%,100%{opacity:.1}50%{opacity:1}}" + "".join(f".z{k}{{animation:zz 2.4s ease-in-out {k * .4:.1f}s infinite}}" for k in range(3)))
         s.add(f'<g transform="translate(0 {y0 - 1})"><g class="cx" transform="translate({c.pos[0][1]:.1f} 0)"><g class="cy"><g class="cf">')
         for pose, spans in c.shown.items():
-            s.add(f'<g class="m-{pose}"' + ("" if pose == "sit" else ' opacity="0"') + f">{POSES[pose]}</g>"); steps(f"m-{pose}", spans)
+            s.add(f'<g class="m-{pose}"' + ("" if pose == "sit" else ' opacity="0"') + ">"); steps(f"m-{pose}", spans)
+            frames = ART["poses"][pose]; length = max(b for f in frames for _, b in f["at"])
+            for i, f in enumerate(frames):
+                s.add(f'<g class="{pose}{i}"' + (' opacity="0"' if i else "") + f">{c.pixels(f)}</g>")
+                if len(frames) > 1: steps(f"{pose}{i}", f["at"], length, length / 100)
+            s.add("</g>")
         s.add("</g></g></g></g>")
-        css.append(CAT_CSS + ".cf{transform-origin:0 0}")
+        css.append(".cf{transform-origin:0 0}")
         path = lambda pts, f: "".join(f"{k}{{transform:{f(v)}}}" for k, v in {pc(t): v for t, v in pts}.items())
         css.append(f"@keyframes cx{{{path(c.pos, lambda v: f'translateX({v:.1f}px)')}}}.cx{{animation:cx {T:.2f}s linear infinite}}")
         css.append(f"@keyframes cy{{{path(c.lift + [(T, 0)], lambda v: f'translateY({v}px)')}}}.cy{{animation:cy {T:.2f}s ease-out infinite}}")
         css.append(f"@keyframes cf{{{path(c.turns + [(T, 1)], lambda v: f'scaleX({v})')}}}.cf{{animation:cf {T:.2f}s step-end infinite}}")
         return "".join(css)
+
+    @staticmethod
+    def pixels(f):
+        """Turns rows of letters into one path per colour, joining neighbours so there are no seams."""
+        out, p = [], ART["pixel"]
+        for ink, colour in ART["ink"].items():
+            d = ""
+            for j, row in enumerate(f["rows"]):
+                i = 0
+                while i < len(row):
+                    n = i
+                    while n < len(row) and row[n] == ink: n += 1
+                    if n > i: d += f"M{f['x'] + i} {f['y'] + j}h{n - i}v1h{i - n}z"
+                    i = max(n, i + 1)
+            if d: out.append(f'<path fill="{colour}" d="{d}"/>')
+        return f'<g transform="scale({p})" shape-rendering="crispEdges">{"".join(out)}</g>'
 
 
 def activity(d, small):
