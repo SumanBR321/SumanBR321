@@ -16,7 +16,7 @@ TOOLS = ["typescript", "react", "next.js", "tailwind", "python", "fastapi", "pos
 HIDE_REPOS = {USER}  # repos to leave out of "recent work"
 HIDE_LANGS = {"CMake", "Jupyter Notebook", "Batchfile", "Dockerfile", "Procfile"}
 UTC_OFFSET = 5.5  # your time zone in hours, so days change at your midnight
-SLEEP_AFTER = 10  # days without a contribution before the cat naps
+SLEEP_AFTER = 5  # days without a contribution before both cats fall asleep
 # --------------------------------
 
 HERE = Path(__file__).parent
@@ -225,19 +225,28 @@ def header(d, small):
 
 
 class Cat:
-    """Acts out a random routine along the top of the heat map: strolls, stops, taps a cell, pounces, licks a paw, naps.
+    """Lives on top of the heat map, and its mood follows the contributions below it.
+
+    busy     contributed today or yesterday    patrols from corner to corner, taps cells, pounces
+    calm     2 days ago                        slower, sits more, takes a nap
+    sleepy   3 days ago or more                mostly asleep, wakes for a short stroll
+    asleep   SLEEP_AFTER days ago or more      does not get up
 
     An image on GitHub cannot run scripts, so the whole routine is worked out here and written as one long CSS loop.
     The same day and the same activity always give the same routine, so nothing is redrawn without a reason."""
+    SPEED = 25  # pixels a second. This is how far its legs really step, so the paws do not slide
     PAINT = (AMBER, RUST, BLUE, ROSE)
 
-    def __init__(c, seed, x0, step, weeks):
+    def __init__(c, seed, x0, step, weeks, idle):
         c.rng, c.x0, c.step, c.weeks = random.Random(seed), x0, step, weeks
-        c.t, c.dir, c.x = 0, 1, x0 + 3 * step + 6
-        c.speed = 62 if weeks > 40 else 42
+        c.mood = "asleep" if idle >= SLEEP_AFTER else "sleepy" if idle >= 3 else "calm" if idle == 2 else "busy"
+        c.pace = 1 if c.mood == "busy" else .8
+        c.t, c.dir, c.x = 0, 1, x0 + weeks * step / 2
         c.pos, c.turns, c.lift, c.shown, c.cells, c.naps = [(0, c.x)], [(0, 1)], [(0, 0)], {}, [], []
 
     def stand(c, col): return c.x0 + col * c.step + 6
+
+    def secs(c, low, high): return round(c.rng.uniform(low, high), 2)
 
     def show(c, pose, secs):
         c.shown.setdefault(pose, []).append((c.t, c.t + secs)); c.t += secs
@@ -248,38 +257,62 @@ class Cat:
 
     def go(c, x):
         if abs(x - c.x) < 2: return
-        c.face(1 if x > c.x else -1); secs = abs(x - c.x) / c.speed; c.x = x; c.show("walk", secs)
+        d = 1 if x > c.x else -1
+        if d != c.dir: c.show("look", c.secs(.7, 1.2)); c.face(d)  # looks back before it turns round
+        secs = abs(x - c.x) / (c.SPEED * c.pace); c.x = x; c.show("walk", secs)
 
     def tap(c, col):
         """One touch fills the cell under the paw, a second touch clears it."""
-        d = 1 if c.stand(col) > c.x else -1
-        c.go(c.stand(col) - d * 22); c.face(d)
-        c.show("tap1", .4); on = c.t; c.show("tap2", .4); c.show("sit", .9)
-        c.show("tap1", .35); c.cells.append((col, on, c.t, c.rng.choice(c.PAINT))); c.show("tap2", .35)
+        c.go(c.stand(col) - c.dir * 22); c.show("sit", c.secs(.5, 1.2))
+        c.show("tap1", .6); on = c.t; c.show("tap2", .5); c.show("sit", c.secs(1.2, 2.6))
+        c.show("tap1", .5); c.cells.append((col, on, c.t, c.rng.choice(c.PAINT))); c.show("tap2", .5); c.show("sit", c.secs(.5, 1.4))
 
     def pounce(c, col):
-        d = 1 if c.stand(col) > c.x else -1
-        c.go(c.stand(col) - d * 62); c.face(d); c.show("crouch", .8)
-        c.lift += [(c.t, 0), (c.t + .28, -9), (c.t + .55, 0)]; c.x += d * 40; c.show("jump", .55)
-        on = c.t; c.show("tap2", .5); c.show("look", .8); c.cells.append((col, on, c.t, c.rng.choice(c.PAINT)))
+        c.go(c.stand(col) - c.dir * 62); c.show("crouch", c.secs(1.3, 2.2))
+        c.lift += [(c.t, 0), (c.t + .3, -9), (c.t + .6, 0)]; c.x += c.dir * 40; c.show("jump", .6)
+        on = c.t; c.show("tap2", .8); c.show("sit", c.secs(.8, 1.6)); c.show("look", c.secs(.7, 1.3)); c.cells.append((col, on, c.t, c.rng.choice(c.PAINT)))
 
-    def rest(c, col, script):
-        c.go(c.stand(col))
-        for pose, secs in script:
-            if pose == "nap": c.naps.append((c.t, c.t + secs, c.x + c.dir * 16))
-            c.show(pose, secs)
+    def nap(c, secs):
+        c.show("sit", c.secs(1.5, 2.5)); c.naps.append((c.t, c.t + secs, c.x + c.dir * 16)); c.show("nap", secs)
+        c.show("stretch", c.secs(1.6, 2.2)); c.show("sit", c.secs(1.2, 2))
+
+    def pause(c, kind):
+        if kind == "lick": c.show("sit", c.secs(.6, 1.2)); c.show("lick", c.secs(2.4, 4)); c.show("sit", c.secs(.6, 1.4))
+        elif kind == "look": c.show("sit", c.secs(.8, 1.6)); c.show("look", c.secs(.8, 1.6)); c.show("sit", c.secs(.5, 1.2))
+        elif kind == "stretch": c.show("stretch", c.secs(1.6, 2.2))
+        else: c.show("sit", c.secs(2, 4))
+
+    def stroll(c, right, *stops):
+        """Walks right into one corner, stopping on the way at places picked at random."""
+        d, corner = (1, c.weeks - 1) if right else (-1, 0)
+        c.go(c.x + d * 12); start, end = c.x, c.stand(corner) - d * 22; room = (end - start) / (len(stops) + 1)
+        for i, kind in enumerate(stops):
+            x = start + room * (i + c.rng.uniform(.55, 1.1))
+            if (x - c.x) * d < 8: x = c.x + d * 8
+            col = round((x + d * 22 - c.x0 - 6) / c.step)
+            if kind == "pounce" and (c.stand(col) - d * 62 - c.x) * d > 0: c.pounce(col)
+            elif kind in ("tap", "pounce"): c.tap(col)
+            else: c.go(x); c.pause(kind)
 
     def routine(c):
-        """Walking comes first: it sets off at once, crosses the map between stops, and only rests briefly."""
-        n, home = c.weeks, c.x
-        scripts = dict(lick=(("lick", 2.4),), look=(("sit", .5), ("look", .9)), stretch=(("stretch", 1.3),), nap=(("nap", 5), ("stretch", 1)))
-        acts = ["tap", "tap", "pounce", "pounce", "lick", "look", "stretch"]
-        c.rng.shuffle(acts); acts.insert(0, "tap"); acts.insert(3, "nap"); right = True
-        for a in acts:  # aim for the far side each time, so it covers the whole map
-            col = c.rng.randint(n * 5 // 8, n - 5) if right else c.rng.randint(4, n * 3 // 8)
-            right = not right
-            c.rest(col, scripts[a]) if a in scripts else getattr(c, a)(col)
-        c.go(home); c.face(1); c.show("sit", .4)
+        n, home, wide = c.weeks, c.x, c.weeks > 40
+        if c.mood == "asleep":
+            c.naps.append((0, 24, c.x + 16)); c.show("nap", 24)
+            return c
+        if c.mood == "sleepy":
+            c.naps.append((0, 26, c.x + 16)); c.show("nap", 26); c.show("stretch", 2); c.pause("lick")
+            c.go(c.x + c.rng.choice((-1, 1)) * n * c.step * c.rng.uniform(.15, .25)); c.pause("look"); c.pause("sit")
+        elif c.mood == "calm":
+            c.stroll(True, "sit", *["lick"] * wide); c.tap(n - 1); c.nap(12)
+            c.stroll(False, "look", *["sit", "stretch"] * wide); c.tap(0); c.pause("sit")
+        else:
+            out, back = ["tap", "look"], ["pounce", "lick", "tap", "pounce", "stretch"]
+            c.rng.shuffle(out); c.rng.shuffle(back)
+            c.stroll(True, *out[:2 if wide else 1]); c.tap(n - 1)
+            c.stroll(False, *back[:4 if wide else 2]); c.tap(0)
+        c.go(home)
+        if c.dir < 0: c.show("look", 1); c.face(1)
+        c.show("sit", c.secs(.6, 1.2))
         return c
 
     def draw(c, s, y0):
@@ -302,11 +335,12 @@ class Cat:
         css.append("@keyframes zz{0%,100%{opacity:.1}50%{opacity:1}}" + "".join(f".z{k}{{animation:zz 2.4s ease-in-out {k * .4:.1f}s infinite}}" for k in range(3)))
         s.add(f'<g transform="translate(0 {y0 - 1})"><g class="cx" transform="translate({c.pos[0][1]:.1f} 0)"><g class="cy"><g class="cf">')
         for pose, spans in c.shown.items():
-            s.add(f'<g class="m-{pose}"' + ("" if pose == "sit" else ' opacity="0"') + ">"); steps(f"m-{pose}", spans)
+            s.add(f'<g class="m-{pose}"' + ("" if spans[0][0] == 0 else ' opacity="0"') + ">"); steps(f"m-{pose}", spans)
             frames = ART["poses"][pose]; length = max(b for f in frames for _, b in f["at"])
+            beat = length / 100 / (c.pace if pose == "walk" else 1)
             for i, f in enumerate(frames):
                 s.add(f'<g class="{pose}{i}"' + (' opacity="0"' if i else "") + f">{c.pixels(f)}</g>")
-                if len(frames) > 1: steps(f"{pose}{i}", f["at"], length, length / 100)
+                if len(frames) > 1: steps(f"{pose}{i}", f["at"], length, beat)
             s.add("</g>")
         s.add("</g></g></g></g>")
         css.append(".cf{transform-origin:0 0}")
@@ -356,8 +390,10 @@ def activity(d, small):
         e = W - x0; s.text("more", e, y, 12, DIM, anchor="r")
         for i, c in enumerate(HEAT): s.rect(e - 34 - (5 - i) * 15 - 3, y - 10, 12, 12, c, 2)
         s.text("less", e - 34 - 5 * 15 - 9, y, 12, DIM, anchor="r")
-    css = Cat(f"{today}/{sum(days.values())}", x0, step, weeks).routine().draw(s, y0)
-    s.save(f"activity{'-small' * small}.svg", W, y + 20, f"Contribution calendar: {total} contributions. A cat wanders along the top, tapping cells, licking its paws and napping.", css)
+    idle = (today - dt.date.fromisoformat(max(days, default="2000-01-01"))).days
+    cat = Cat(f"{today}/{sum(days.values())}", x0, step, weeks, idle).routine(); css = cat.draw(s, y0)
+    doing = {"asleep": "is fast asleep on top", "sleepy": "naps on top"}.get(cat.mood, "wanders along the top, tapping cells and licking its paws")
+    s.save(f"activity{'-small' * small}.svg", W, y + 20, f"Contribution calendar: {total} contributions. A cat {doing}.", css)
 
 
 def stats(d, small):
