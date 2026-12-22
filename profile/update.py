@@ -33,7 +33,7 @@ def ask(query, token):
     out = json.load(urllib.request.urlopen(req, timeout=60))
     if out.get("errors"):
         raise ValueError("; ".join(e.get("type") or "error" for e in out["errors"]))
-    return out["data"]["user"]
+    return out["data"]
 
 
 def gql(query):
@@ -46,17 +46,52 @@ def gql(query):
     return ask(query, os.environ["GITHUB_TOKEN"])
 
 
+def branch_commits(repos, user_id, since):
+    """GitHub's calendar only counts commits on a repo's default branch. This finds the rest: your commits
+    on branches that are not merged yet. Copies left behind by a rebase or cherry-pick are counted once."""
+    found, skipped = {}, 0
+    for r in repos:
+        if r["pushedAt"][:10] < since.isoformat(): continue
+        where = f'repository(owner:{json.dumps(r["owner"]["login"])},name:{json.dumps(r["name"])})'
+        try:
+            repo = gql(f'{{{where}{{defaultBranchRef{{name}} refs(refPrefix:"refs/heads/",first:50){{nodes{{name}}}}}}}}')["repository"]
+            main = (repo["defaultBranchRef"] or {}).get("name")
+            heads = [b["name"] for b in repo["refs"]["nodes"] if b["name"] != main]
+            if not main or not heads: continue
+            fields = "nodes{oid messageHeadline author{date user{login}}}"
+            compare = " ".join(f"b{i}:compare(headRef:{json.dumps(b)}){{commits(first:100){{{fields}}}}}" for i, b in enumerate(heads))
+            ref = gql(f'''{{{where}{{defaultBranchRef{{{compare}
+              target{{... on Commit{{history(first:100,since:"{since}T00:00:00Z",author:{{id:"{user_id}"}}){{{fields}}}}}}}}}}}}}''')["repository"]["defaultBranchRef"]
+        except (urllib.error.HTTPError, ValueError, KeyError, TypeError):
+            skipped += 1  # never print which one: it may be private
+            continue
+        key = lambda c: (c["author"]["date"], c["messageHeadline"])
+        counted = {key(c) for c in ref["target"]["history"]["nodes"]}
+        for i in range(len(heads)):
+            for c in (ref[f"b{i}"] or {"commits": {"nodes": []}})["commits"]["nodes"]:
+                mine = (c["author"]["user"] or {}).get("login") == USER
+                if mine and key(c) not in counted and c["author"]["date"][:10] >= since.isoformat():
+                    found[key(c)] = c["author"]["date"][:10]
+    if skipped: print(f"::warning::Could not read the branches of {skipped} repo(s). PROFILE_TOKEN needs read access to Contents.")
+    print(f"{len(found)} commits added from unmerged branches")
+    return Counter(found.values())
+
+
 def fetch():
     """Private repos count towards languages and recent work, but their names are dropped here,
     so they can never reach an image or a log."""
     today = dt.datetime.now(dt.timezone.utc).date()
-    u = gql(f'''{{user(login:"{USER}"){{
+    u = gql(f'''{{user(login:"{USER}"){{id
       contributionsCollection{{contributionCalendar{{weeks{{contributionDays{{date contributionCount}}}}}}}}
-      repositories(first:100,ownerAffiliations:OWNER,isFork:false,orderBy:{{field:PUSHED_AT,direction:DESC}}){{
-        nodes{{name pushedAt isPrivate primaryLanguage{{name}} languages(first:20){{edges{{size node{{name}}}}}}}}}}}}}}''')
+      repositories(first:100,ownerAffiliations:[OWNER,COLLABORATOR],isFork:false,orderBy:{{field:PUSHED_AT,direction:DESC}}){{
+        nodes{{name owner{{login}} pushedAt isPrivate primaryLanguage{{name}} languages(first:20){{edges{{size node{{name}}}}}}}}}}}}}}''')["user"]
     days = {d["date"]: d["contributionCount"] for w in u["contributionsCollection"]["contributionCalendar"]["weeks"]
             for d in w["contributionDays"] if d["contributionCount"]}
-    repos = [r for r in u["repositories"]["nodes"] if r["pushedAt"]]
+    every = [r for r in u["repositories"]["nodes"] if r and r["pushedAt"]]
+    extra = branch_commits(every, u["id"], today - dt.timedelta(364))
+    for d, n in extra.items():
+        days[d] = days.get(d, 0) + n
+    repos = [r for r in every if r["owner"]["login"] == USER]
     langs, cutoff = Counter(), (today - dt.timedelta(730)).isoformat()
     for r in repos:
         if r["pushedAt"][:10] >= cutoff:
@@ -74,7 +109,7 @@ def fetch():
             recent[-1][1:] = [f"{n} private repos", ", ".join(seen + [lang] * (bool(lang) and lang not in seen and len(seen) < 3))]
         else:
             recent.append([date, "private repo", lang])
-    return dict(today=today.isoformat(), days=days, langs=langs.most_common(), recent=recent)
+    return dict(today=today.isoformat(), days=days, langs=langs.most_common(), recent=recent, extra=sum(extra.values()))
 
 
 def streaks(days):
@@ -215,7 +250,7 @@ def activity(d, small):
             month = x.month
     total = sum(days.get(x.isoformat(), 0) for x in shown)
     y = y0 + 7 * step + 42
-    s.text(f"{total} contributions in the last {'6 months' if small else 'year'}", x0, y, 13)
+    s.text(f"{total} contributions in the last {'6 months' if small else 'year'}" + (", all branches" if d.get("extra") else ""), x0, y, 13)
     if not small:
         e = W - x0; s.text("more", e, y, 12, DIM, anchor="r")
         for i, c in enumerate(HEAT): s.rect(e - 34 - (5 - i) * 15 - 3, y - 10, 12, 12, c, 2)
