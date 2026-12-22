@@ -15,6 +15,7 @@ BIO = "I care about the whole product: the problem it solves, how it feels to us
 TOOLS = ["typescript", "react", "next.js", "tailwind", "python", "fastapi", "postgres", "docker"]
 HIDE_REPOS = {USER}  # repos to leave out of "recent work"
 HIDE_LANGS = {"CMake", "Jupyter Notebook", "Batchfile", "Dockerfile", "Procfile"}
+UTC_OFFSET = 5.5  # your time zone in hours, so days change at your midnight
 SLEEP_AFTER = 10  # days without a contribution before the cat naps
 # --------------------------------
 
@@ -80,7 +81,8 @@ def branch_commits(repos, user_id, since):
 def fetch():
     """Private repos count towards languages and recent work, but their names are dropped here,
     so they can never reach an image or a log."""
-    today = dt.datetime.now(dt.timezone.utc).date()
+    zone = dt.timezone(dt.timedelta(hours=UTC_OFFSET))
+    today = dt.datetime.now(zone).date()
     u = gql(f'''{{user(login:"{USER}"){{id
       contributionsCollection{{contributionCalendar{{weeks{{contributionDays{{date contributionCount}}}}}}}}
       repositories(first:100,ownerAffiliations:[OWNER,COLLABORATOR],isFork:false,orderBy:{{field:PUSHED_AT,direction:DESC}}){{
@@ -88,6 +90,8 @@ def fetch():
     days = {d["date"]: d["contributionCount"] for w in u["contributionsCollection"]["contributionCalendar"]["weeks"]
             for d in w["contributionDays"] if d["contributionCount"]}
     every = [r for r in u["repositories"]["nodes"] if r and r["pushedAt"]]
+    for r in every:  # GitHub reports push times in UTC
+        r["pushedAt"] = dt.datetime.fromisoformat(r["pushedAt"].replace("Z", "+00:00")).astimezone(zone).isoformat()
     extra = branch_commits(every, u["id"], today - dt.timedelta(364))
     for d, n in extra.items():
         days[d] = days.get(d, 0) + n
