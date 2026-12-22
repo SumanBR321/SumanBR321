@@ -3,7 +3,7 @@
   python profile/update.py              fetch from GitHub (needs GITHUB_TOKEN), then draw
   python profile/update.py data.json    draw from a saved data file
 """
-import datetime as dt, json, os, sys, urllib.request
+import datetime as dt, json, os, sys, urllib.error, urllib.request
 from collections import Counter
 from pathlib import Path
 
@@ -27,18 +27,28 @@ HUES = [GREEN, AMBER, RUST, BLUE, ROSE, DIM]
 
 
 # ---------- data ----------
-def gql(query):
+def ask(query, token):
     req = urllib.request.Request("https://api.github.com/graphql", json.dumps({"query": query}).encode(),
-                                 {"Authorization": "bearer " + os.environ["GITHUB_TOKEN"], "User-Agent": "profile-readme"})
+                                 {"Authorization": "bearer " + token, "User-Agent": "profile-readme"})
     out = json.load(urllib.request.urlopen(req, timeout=60))
     if out.get("errors"):
-        raise SystemExit(f"GitHub API error: {out['errors']}")
+        raise ValueError("; ".join(e.get("type") or "error" for e in out["errors"]))
     return out["data"]["user"]
 
 
+def gql(query):
+    """PROFILE_TOKEN can see private repos. If it is missing or expired, carry on with public data."""
+    if os.environ.get("PROFILE_TOKEN"):
+        try:
+            return ask(query, os.environ["PROFILE_TOKEN"])
+        except (urllib.error.HTTPError, ValueError) as e:
+            print(f"::warning::PROFILE_TOKEN did not work ({e}). Private repos are left out until it is replaced.")
+    return ask(query, os.environ["GITHUB_TOKEN"])
+
+
 def fetch():
-    """The calendar counts public and private work. Private repos add to the language totals only
-    if a PROFILE_TOKEN secret allows it, and their names are never shown."""
+    """Private repos count towards languages and recent work, but their names are dropped here,
+    so they can never reach an image or a log."""
     today = dt.datetime.now(dt.timezone.utc).date()
     u = gql(f'''{{user(login:"{USER}"){{
       contributionsCollection{{contributionCalendar{{weeks{{contributionDays{{date contributionCount}}}}}}}}
@@ -52,8 +62,19 @@ def fetch():
         if r["pushedAt"][:10] >= cutoff:
             for e in r["languages"]["edges"]:
                 langs[e["node"]["name"]] += e["size"]
-    return dict(today=today.isoformat(), days=days, langs=langs.most_common(),
-                recent=[[r["pushedAt"][:10], r["name"], (r["primaryLanguage"] or {}).get("name")] for r in repos if not r["isPrivate"]])
+    recent = []
+    for r in repos:
+        if r["name"] in HIDE_REPOS: continue
+        date, lang = r["pushedAt"][:10], (r["primaryLanguage"] or {}).get("name")
+        if not r["isPrivate"]:
+            recent.append([date, r["name"], lang])
+        elif recent and recent[-1][1].endswith(("private repo", "private repos")):  # several in a row share one line
+            n = int((recent[-1][1].split()[0]).replace("private", "1")) + 1
+            seen = [x for x in (recent[-1][2] or "").split(", ") if x]
+            recent[-1][1:] = [f"{n} private repos", ", ".join(seen + [lang] * (bool(lang) and lang not in seen and len(seen) < 3))]
+        else:
+            recent.append([date, "private repo", lang])
+    return dict(today=today.isoformat(), days=days, langs=langs.most_common(), recent=recent)
 
 
 def streaks(days):
@@ -239,7 +260,7 @@ def stats(d, small):
 
     def recent(x, y, w):
         s.text("recent work", x, y, 14, SAND, True); y += 32
-        for date, name, lang in [r for r in d["recent"] if r[1] not in HIDE_REPOS][:4]:
+        for date, name, lang in d["recent"][:4]:
             n = int((w - 105) / 8.4); s.text(name if len(name) <= n else name[:n - 2] + "..", x, y, 14); s.text(ago(date, today), x + w, y, 12, DIM, anchor="r")
             s.text(lang or "", x, y + 18, 12, DIM); y += 44
         return y
