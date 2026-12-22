@@ -7,7 +7,7 @@ import datetime as dt, json, os, random, sys, urllib.error, urllib.request
 from collections import Counter
 from pathlib import Path
 
-from cat import POSES
+from cat import CSS as CAT_CSS, POSES
 
 # ---------- edit these ----------
 USER = "SumanBR321"
@@ -230,11 +230,8 @@ class Cat:
 
     An image on GitHub cannot run scripts, so the whole routine is worked out here and written as one long CSS loop.
     The same day and the same activity always give the same routine, so nothing is redrawn without a reason."""
-    PX, SPEED = 3, 46
+    SPEED = 46
     PAINT = (AMBER, RUST, BLUE, ROSE)
-    INK = {"#": SAND, "+": "#9e885c", "w": "#fff8e2", "o": BG}
-    MOVES = dict(walk=("walk1", "walk2", .4), sit=("sit1", "sit2", 1.6), lick=("lick1", "lick2", .5), nap=("nap1", "nap2", 2.4),
-                 tap1=("tap1",), tap2=("tap2",), stretch=("stretch",), crouch=("crouch",), jump=("jump",), look=("look",))
 
     def __init__(c, seed, x0, step, weeks):
         c.rng, c.x0, c.step, c.weeks = random.Random(seed), x0, step, weeks
@@ -264,7 +261,7 @@ class Cat:
     def pounce(c, col):
         d = 1 if c.stand(col) > c.x else -1
         c.go(c.stand(col) - d * 62); c.face(d); c.show("crouch", 1.1)
-        c.lift += [(c.t, 0), (c.t + .28, -15), (c.t + .55, 0)]; c.x += d * 40; c.show("jump", .55)
+        c.lift += [(c.t, 0), (c.t + .28, -9), (c.t + .55, 0)]; c.x += d * 40; c.show("jump", .55)
         on = c.t; c.show("tap2", .6); c.show("look", .9); c.show("sit", 1.2); c.cells.append((col, on, c.t, c.rng.choice(c.PAINT)))
 
     def rest(c, col, script):
@@ -305,26 +302,14 @@ class Cat:
         css.append("@keyframes zz{0%,100%{opacity:.1}50%{opacity:1}}" + "".join(f".z{k}{{animation:zz 2.4s ease-in-out {k * .4:.1f}s infinite}}" for k in range(3)))
         s.add(f'<g transform="translate(0 {y0 - 1})"><g class="cx" transform="translate({c.pos[0][1]:.1f} 0)"><g class="cy"><g class="cf">')
         for pose, spans in c.shown.items():
-            frames = c.MOVES[pose]
-            s.add(f'<g class="m-{pose}"' + ("" if pose == "sit" else ' opacity="0"') + ">")
-            for j, f in enumerate(frames[:2]):
-                s.add(f'<g class="f{j}-{pose}"' + (' opacity="0"' if j else "") + ">"); c.sprite(s, f); s.add("</g>")
-            s.add("</g>"); steps(f"m-{pose}", spans)
-            if len(frames) == 3:
-                css.append(f".f0-{pose}{{animation:f0 {frames[2]}s step-end infinite}}.f1-{pose}{{animation:f1 {frames[2]}s step-end infinite}}")
+            s.add(f'<g class="m-{pose}"' + ("" if pose == "sit" else ' opacity="0"') + f">{POSES[pose]}</g>"); steps(f"m-{pose}", spans)
         s.add("</g></g></g></g>")
-        css.append("@keyframes f0{0%{opacity:1}50%,100%{opacity:0}}@keyframes f1{0%{opacity:0}50%,100%{opacity:1}}.cf{transform-origin:0 0}")
+        css.append(CAT_CSS + ".cf{transform-origin:0 0}")
         path = lambda pts, f: "".join(f"{k}{{transform:{f(v)}}}" for k, v in {pc(t): v for t, v in pts}.items())
         css.append(f"@keyframes cx{{{path(c.pos, lambda v: f'translateX({v:.1f}px)')}}}.cx{{animation:cx {T:.2f}s linear infinite}}")
         css.append(f"@keyframes cy{{{path(c.lift + [(T, 0)], lambda v: f'translateY({v}px)')}}}.cy{{animation:cy {T:.2f}s ease-out infinite}}")
         css.append(f"@keyframes cf{{{path(c.turns + [(T, 1)], lambda v: f'scaleX({v})')}}}.cf{{animation:cf {T:.2f}s step-end infinite}}")
         return "".join(css)
-
-    def sprite(c, s, name):
-        rows, p = POSES[name].strip("\n").split("\n"), c.PX
-        for ink, colour in c.INK.items():
-            d = "".join(f"M{i * p - 27} {(j - len(rows)) * p}h{p}v{p}h-{p}z" for j, r in enumerate(rows) for i, ch in enumerate(r) if ch == ink)
-            if d: s.add(f'<path shape-rendering="crispEdges" fill="{colour}" d="{d}"/>')
 
 
 def activity(d, small):
