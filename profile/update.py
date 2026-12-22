@@ -10,10 +10,10 @@ from pathlib import Path
 # ---------- edit these ----------
 USER = "SumanBR321"
 NAME = "SUMAN B R"
-ROLE = "Full-stack developer"
-BIO = "I build web apps and data tools, from the database to the interface."
+ROLE = "Product development"
+BIO = "I care about the whole product: the problem it solves, how it feels to use and the code behind it."
 TOOLS = ["typescript", "react", "next.js", "tailwind", "python", "fastapi", "postgres", "docker"]
-HIDE_REPOS = {USER, "LMS"}
+HIDE_REPOS = {USER}  # repos to leave out of "recent work"
 HIDE_LANGS = {"CMake", "Jupyter Notebook", "Batchfile", "Dockerfile", "Procfile"}
 SLEEP_AFTER = 10  # days without a contribution before the cat naps
 # --------------------------------
@@ -37,29 +37,23 @@ def gql(query):
 
 
 def fetch():
+    """The calendar counts public and private work. Private repos add to the language totals only
+    if a PROFILE_TOKEN secret allows it, and their names are never shown."""
     today = dt.datetime.now(dt.timezone.utc).date()
-    created = int(gql(f'{{user(login:"{USER}"){{createdAt}}}}')["createdAt"][:4])
-    fields = ("totalCommitContributions totalPullRequestContributions totalIssueContributions totalPullRequestReviewContributions "
-              "contributionCalendar{weeks{contributionDays{date contributionCount}}}")
-    spans = "".join(f'y{y}:contributionsCollection(from:"{y}-01-01T00:00:00Z",to:"{y}-12-31T23:59:59Z"){{{fields}}} '
-                    for y in range(created, today.year + 1))
-    u = gql(f'''{{user(login:"{USER}"){{last:contributionsCollection{{{fields}}} {spans}
-      repositories(first:100,ownerAffiliations:OWNER,isFork:false,privacy:PUBLIC,orderBy:{{field:PUSHED_AT,direction:DESC}}){{
-        nodes{{name pushedAt primaryLanguage{{name}} languages(first:20){{edges{{size node{{name}}}}}}}}}}}}}}''')
-    years = [u[f"y{y}"] for y in range(created, today.year + 1)]
-    days = {d["date"]: d["contributionCount"] for c in years + [u["last"]] for w in c["contributionCalendar"]["weeks"]
+    u = gql(f'''{{user(login:"{USER}"){{
+      contributionsCollection{{contributionCalendar{{weeks{{contributionDays{{date contributionCount}}}}}}}}
+      repositories(first:100,ownerAffiliations:OWNER,isFork:false,orderBy:{{field:PUSHED_AT,direction:DESC}}){{
+        nodes{{name pushedAt isPrivate primaryLanguage{{name}} languages(first:20){{edges{{size node{{name}}}}}}}}}}}}}}''')
+    days = {d["date"]: d["contributionCount"] for w in u["contributionsCollection"]["contributionCalendar"]["weeks"]
             for d in w["contributionDays"] if d["contributionCount"]}
-    keys = dict(commits="totalCommitContributions", prs="totalPullRequestContributions",
-                issues="totalIssueContributions", reviews="totalPullRequestReviewContributions")
+    repos = [r for r in u["repositories"]["nodes"] if r["pushedAt"]]
     langs, cutoff = Counter(), (today - dt.timedelta(730)).isoformat()
-    for r in u["repositories"]["nodes"]:
-        if r["pushedAt"] and r["pushedAt"][:10] >= cutoff:
+    for r in repos:
+        if r["pushedAt"][:10] >= cutoff:
             for e in r["languages"]["edges"]:
                 langs[e["node"]["name"]] += e["size"]
     return dict(today=today.isoformat(), days=days, langs=langs.most_common(),
-                year={k: u["last"][f] for k, f in keys.items()}, all={k: sum(c[f] for c in years) for k, f in keys.items()},
-                recent=[[r["pushedAt"][:10], r["name"], (r["primaryLanguage"] or {}).get("name")]
-                        for r in u["repositories"]["nodes"] if r["pushedAt"]])
+                recent=[[r["pushedAt"][:10], r["name"], (r["primaryLanguage"] or {}).get("name")] for r in repos if not r["isPrivate"]])
 
 
 def streaks(days):
@@ -118,32 +112,39 @@ def wrap(t, n):
 
 
 def coding_cat(s, x, y, scale, asleep):
-    """A line-art cat behind a laptop. It types, blinks and flicks its tail."""
-    eyes = ('<path d="M120 98q8 7 16 0M164 98q8 7 16 0"/>' if asleep else
-            f'<g class="ey" fill="{SAND}" stroke="none"><ellipse cx="128" cy="98" rx="4.5" ry="6"/><ellipse cx="172" cy="98" rx="4.5" ry="6"/></g>')
-    s.add(f'<g transform="translate({x:.1f} {y:.1f}) scale({scale})" fill="none" stroke="{SAND}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">'
-          '<path class="tl" d="M232 214C268 214 284 186 270 160C262 145 268 130 282 130"/>'
-          '<path d="M92 138C84 118 84 92 92 74L88 34L122 56C140 50 160 50 178 56L212 34L208 74C216 92 216 118 208 138"/>'
-          f'{eyes}<path d="M146 112h8l-4 4zM150 116v4q-6 6 -12 2M150 120q6 6 12 2"/>'
-          f'<path stroke="{DIM}" stroke-width="2" d="M76 106l-26 -5M76 116l-26 4M224 106l26 -5M224 116l26 4"/>'
-          f'<rect x="70" y="138" width="160" height="98" rx="8" fill="{BG}"/>'
-          f'<path class="pa" fill="{BG}" d="M46 236v-9a10 10 0 0 1 20 0v9"/><path class="pb" fill="{BG}" d="M234 236v-9a10 10 0 0 1 20 0v9"/>'
-          '<path d="M34 236H266"/></g>')
-    s.add(f'<g transform="translate({x:.1f} {y:.1f}) scale({scale})">'); s.text("</>", 150, 197, 30, GREEN, True, "m"); s.add("</g>")
+    """A line-art cat in a hoodie. It nods to its music while code scrolls across its glasses."""
+    code = "".join(f'<path d="M{104 + (i * 7) % 13} {70 + i * 7}h{10 + (i * 11) % 19}M{160 + (i * 5) % 11} {70 + i * 7}h{9 + (i * 13) % 21}"/>' for i in range(14))
+    s.add(f'<clipPath id="g"><path d="M98 88H145L140 112L112 116L101 106ZM202 88H155L160 112L188 116L199 106Z"/></clipPath>'
+          f'<g transform="translate({x:.1f} {y:.1f}) scale({scale})" fill="none" stroke="{SAND}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">'
+          '<path class="tl" d="M238 236C286 232 296 196 276 172"/>'
+          '<path d="M106 150C78 160 58 184 50 238M194 150C222 160 242 184 250 238"/>'
+          '<g class="nd">'
+          '<path d="M124 46C138 34 162 34 176 46"/>'
+          f'<path fill="{BG}" d="M93 84L84 16L130 54H170L216 16L207 84L208 112L186 144L162 158H138L114 144L92 112Z"/>'
+          f'<path stroke="{DIM}" stroke-width="2" d="M99 60L95 36L112 50M201 60L205 36L188 50"/>'
+          f'<rect x="76" y="78" width="16" height="38" rx="6" fill="{AMBER}" stroke="none"/><rect x="208" y="78" width="16" height="38" rx="6" fill="{AMBER}" stroke="none"/>'
+          f'<g clip-path="url(#g)" stroke="{DIM if asleep else GREEN}" stroke-width="2.5"><g class="cd">{code}</g></g>'
+          '<path d="M98 88H145L140 112L112 116L101 106ZM202 88H155L160 112L188 116L199 106ZM145 92H155"/>'
+          '<path d="M145 127H155L150 133ZM150 133V138L161 141"/></g>'
+          '<path d="M106 150C122 182 178 182 194 150M134 174V196M166 174V190"/>'
+          f'<path fill="{BG}" d="M88 196H212Q218 196 219 202L225 238H75L81 202Q82 196 88 196Z"/><path d="M30 238H270"/></g>')
+    s.add(f'<g transform="translate({x:.1f} {y:.1f}) scale({scale})">'); s.text(">", 141, 224, 20, GREEN, True, "m")
+    s.add(f'<rect class="cu" x="151" y="221" width="13" height="3" fill="{GREEN}"/></g>')
     if asleep:
         for i, z in enumerate((14, 18, 23)):
-            s.add(f'<g class="z z{i}">'); s.text("z", x + (228 + 18 * i) * scale, y + (76 - 20 * i) * scale, z, GREEN, True); s.add("</g>")
+            s.add(f'<g class="z z{i}">'); s.text("z", x + (232 + 16 * i) * scale, y + (72 - 20 * i) * scale, z, GREEN, True); s.add("</g>")
         return "@keyframes z{0%,100%{opacity:.15}50%{opacity:1}}.z{animation:z 3s ease-in-out infinite}.z1{animation-delay:.5s}.z2{animation-delay:1s}"
-    return ("@keyframes tap{0%,100%{transform:none}50%{transform:translateY(-5px)}}.pa,.pb{animation:tap .42s ease-in-out infinite}.pb{animation-delay:-.21s}"
-            "@keyframes blink{0%,94%,100%{transform:none}97%{transform:scaleY(.1)}}.ey{transform-origin:150px 98px;animation:blink 4.5s infinite}"
-            "@keyframes tail{0%,100%{transform:none}50%{transform:rotate(9deg)}}.tl{transform-origin:232px 214px;animation:tail 3s ease-in-out infinite}")
+    return ("@keyframes nod{0%,100%{transform:none}50%{transform:translateY(4px)}}.nd{animation:nod .7s ease-in-out infinite}"
+            "@keyframes code{to{transform:translateY(-42px)}}.cd{animation:code 5s linear infinite alternate}"
+            "@keyframes cur{50%{opacity:0}}.cu{animation:cur 1.1s step-end infinite}"
+            "@keyframes tail{0%,100%{transform:none}50%{transform:rotate(-7deg)}}.tl{transform-origin:238px 236px;animation:tail 3.4s ease-in-out infinite}")
 
 
 def header(d, small):
     s, today = Svg(), dt.date.fromisoformat(d["today"])
     last = max((k for k, n in d["days"].items() if n), default=d["today"])
     asleep = (today - dt.date.fromisoformat(last)).days >= SLEEP_AFTER
-    W, H = (440, 510) if small else (846, 290)
+    W, H = (440, 540) if small else (846, 290)
 
     def about(x, y, w):
         s.text("$ cat suman.md", x, y, 13, DIM)
@@ -156,10 +157,10 @@ def header(d, small):
             if cx + tw > x + w: cx, y = x, y + 33
             s.rect(cx, y, tw, 25, stroke=LINE, rx=3); s.text(t, cx + 9, y + 17, 12, HUES[i % 5]); cx += tw + 8
     if small:
-        about(24, 38, W - 48); css = coding_cat(s, 82, 262, .92, asleep)
+        about(24, 38, W - 48); css = coding_cat(s, 82, 292, .92, asleep)
     else:
         css = coding_cat(s, 34, 2, 1, asleep); about(384, 54, 434)
-    s.save(f"header{'-small' * small}.svg", W, H, f"{NAME}. {ROLE}. {BIO} A line-drawn cat {'naps behind' if asleep else 'types on'} a laptop.", css)
+    s.save(f"header{'-small' * small}.svg", W, H, f"{NAME}. {ROLE}. {BIO} A line-drawn cat in glasses and headphones {'naps' if asleep else 'codes'} at a laptop.", css)
 
 
 KIT = dict(
@@ -202,10 +203,11 @@ def activity(d, small):
     s.add('<g class="w"><g class="wk"><g class="wa">'); kitten(s, "a", end - 6, y0 - 3); s.add('</g><g class="wb" opacity="0">'); kitten(s, "b", end - 6, y0 - 3)
     s.add('</g></g></g><g class="si"><g class="sa">'); kitten(s, "c", end, y0 - 3); s.add('</g><g class="sb" opacity="0">'); kitten(s, "d", end, y0 - 3); s.add("</g></g>")
     s.out.insert(0, f'<clipPath id="c"><rect width="{W}" height="400" rx="8"/></clipPath><style>.wk{{opacity:0}}</style><g clip-path="url(#c)">'); s.add("</g>")
-    T = 9 if small else 14
-    css = (f"@keyframes w{{from{{transform:translateX(-{dist:.0f}px)}}to{{transform:none}}}}@keyframes on{{0%{{opacity:1}}100%{{opacity:0}}}}@keyframes off{{0%{{opacity:0}}100%{{opacity:1}}}}"
-           f"@keyframes p{{0%{{opacity:1}}50%{{opacity:0}}}}@keyframes r{{0%{{opacity:0}}50%{{opacity:1}}}}@keyframes u{{0%{{opacity:1}}70%{{opacity:0}}85%{{opacity:1}}}}@keyframes v{{0%{{opacity:0}}70%{{opacity:1}}85%{{opacity:0}}}}"
-           f".w{{animation:w {T}s linear both}}.wk{{animation:on {T}s step-end both}}.si{{animation:off {T}s step-end both}}"
+    T = 16 if small else 24
+    css = (f"@keyframes w{{0%{{transform:translateX(-{dist:.0f}px)}}64%,82%{{transform:none}}88%,100%{{transform:translateX(80px)}}}}"
+           "@keyframes on{0%{opacity:1}64%{opacity:0}82%,100%{opacity:1}}@keyframes off{0%{opacity:0}64%{opacity:1}82%,100%{opacity:0}}"
+           "@keyframes p{0%{opacity:1}50%{opacity:0}}@keyframes r{0%{opacity:0}50%{opacity:1}}@keyframes u{0%{opacity:1}70%{opacity:0}85%{opacity:1}}@keyframes v{0%{opacity:0}70%{opacity:1}85%{opacity:0}}"
+           f".w{{animation:w {T}s linear infinite}}.wk{{animation:on {T}s step-end infinite}}.si{{animation:off {T}s step-end infinite}}"
            ".wa{animation:p .5s step-end infinite}.wb{animation:r .5s step-end infinite}.sa{animation:u 3s step-end infinite}.sb{animation:v 3s step-end infinite}")
     s.save(f"activity{'-small' * small}.svg", W, y + 20, f"Contribution calendar: {total} contributions. A kitten walks along the top and sits down at today.", css)
 
@@ -216,11 +218,10 @@ def stats(d, small):
     cut = (today - dt.timedelta(364)).isoformat(); yr = {k: n for k, n in days.items() if k >= cut}
 
     def numbers(x, y, w):
-        s.text("numbers", x, y, 14, SAND, True); s.text("year", x + w - 88, y, 12, DIM, anchor="r"); s.text("all time", x + w, y, 12, DIM, anchor="r"); y += 32
-        rows = [(n, d["year"].get(k, 0), d["all"].get(k, 0)) for k, n in (("commits", "commits"), ("prs", "pull requests"), ("reviews", "reviews"), ("issues", "issues"))]
-        rows = [r for r in rows if r[2]] + [("active days", sum(n > 0 for n in yr.values()), sum(n > 0 for n in days.values())), ("longest streak", streaks(yr), streaks(days))]
-        for n, a, b in rows[:5]:
-            s.text(n, x, y, 14); s.text(f"{a:,}", x + w - 88, y, 14, SAND, True, "r"); s.text(f"{b:,}", x + w, y, 14, SAND, True, "r"); y += 26
+        s.text("numbers", x, y, 14, SAND, True); s.text("last year", x + w, y, 12, DIM, anchor="r"); y += 32
+        for n, v in (("contributions", sum(yr.values())), ("active days", sum(n > 0 for n in yr.values())),
+                     ("longest streak", f"{streaks(yr)} days"), ("most in one day", max(yr.values(), default=0))):
+            s.text(n, x, y, 14); s.text(f"{v:,}" if isinstance(v, int) else v, x + w, y, 14, SAND, True, "r"); y += 26
         return y
 
     def languages(x, y, w):
@@ -261,7 +262,7 @@ def stats(d, small):
         a, b, w = 28, 452, 366
         y = max(numbers(a, 40, w), languages(b, 40, w)) + 28; H = max(recent(a, y, w), rhythm(b, y, w)) + 2
     top = ", ".join(f"{k} {v / (sum(x for _, x in d['langs']) or 1):.0%}" for k, v in d["langs"][:3])
-    s.save(f"stats{'-small' * small}.svg", W, round(H), f"Live GitHub stats. {d['year'].get('commits', 0)} commits in the last year. Top languages: {top}.")
+    s.save(f"stats{'-small' * small}.svg", W, round(H), f"Live GitHub stats. {sum(yr.values())} contributions in the last year, public and private. Top languages: {top}.")
 
 
 if __name__ == "__main__":
