@@ -227,8 +227,8 @@ def header(d, small):
 class Cat:
     """Lives on top of the heat map, and its mood follows the contributions below it.
 
-    busy     contributed today or yesterday    patrols from corner to corner, taps cells, pounces
-    calm     2 days ago                        slower, sits more, takes a nap
+    busy     contributed today or yesterday    potters about, taps cells, hops down into the map, takes one nap
+    calm     2 days ago                        slower, sits and washes more, naps twice
     sleepy   3 days ago or more                mostly asleep, wakes for a short stroll
     asleep   SLEEP_AFTER days ago or more      does not get up
 
@@ -237,11 +237,12 @@ class Cat:
     SPEED = 25  # pixels a second. This is how far its legs really step, so the paws do not slide
     PAINT = (AMBER, RUST, BLUE, ROSE)
 
-    def __init__(c, seed, x0, step, weeks, idle):
-        c.rng, c.x0, c.step, c.weeks = random.Random(seed), x0, step, weeks
+    def __init__(c, seed, x0, step, weeks, idle, last=7):
+        c.rng, c.x0, c.step, c.weeks, c.last = random.Random(seed), x0, step, weeks, last  # last: days so far this week
         c.mood = "asleep" if idle >= SLEEP_AFTER else "sleepy" if idle >= 3 else "calm" if idle == 2 else "busy"
         c.pace = 1 if c.mood == "busy" else .8
-        c.t, c.dir, c.x = 0, 1, x0 + weeks * step / 2
+        c.t, c.dir, c.row = 0, 1, 0  # row 0 is the top edge, 1 to 6 are inside the map
+        c.x = c.stand(c.rng.randint(weeks // 3, weeks * 2 // 3)) - 22
         c.pos, c.turns, c.lift, c.shown, c.cells, c.naps = [(0, c.x)], [(0, 1)], [(0, 0)], {}, [], []
 
     def stand(c, col): return c.x0 + col * c.step + 6
@@ -255,64 +256,84 @@ class Cat:
     def face(c, d):
         if d != c.dir: c.dir = d; c.turns.append((c.t, d))
 
+    def turn(c, d):
+        if d != c.dir: c.show("look", c.secs(.8, 1.4)); c.face(d)  # looks back before it turns round
+
     def go(c, x):
         if abs(x - c.x) < 2: return
-        d = 1 if x > c.x else -1
-        if d != c.dir: c.show("look", c.secs(.7, 1.2)); c.face(d)  # looks back before it turns round
+        c.turn(1 if x > c.x else -1)
         secs = abs(x - c.x) / (c.SPEED * c.pace); c.x = x; c.show("walk", secs)
 
-    def tap(c, col):
-        """One touch fills the cell under the paw, a second touch clears it."""
-        c.go(c.stand(col) - c.dir * 22); c.show("sit", c.secs(.5, 1.2))
-        c.show("tap1", .6); on = c.t; c.show("tap2", .5); c.show("sit", c.secs(1.2, 2.6))
-        c.show("tap1", .5); c.cells.append((col, on, c.t, c.rng.choice(c.PAINT))); c.show("tap2", .5); c.show("sit", c.secs(.5, 1.4))
+    def ahead(c, cols=0):
+        """The column under the paw, or that many columns further on. None if that is off the map."""
+        col = round((c.x + c.dir * 22 - c.x0 - 6) / c.step) + c.dir * cols
+        return col if 0 <= col < c.weeks - (c.row >= c.last) else None
 
-    def pounce(c, col):
-        c.go(c.stand(col) - c.dir * 62); c.show("crouch", c.secs(1.3, 2.2))
-        c.lift += [(c.t, 0), (c.t + .3, -9), (c.t + .6, 0)]; c.x += c.dir * 40; c.show("jump", .6)
-        on = c.t; c.show("tap2", .8); c.show("sit", c.secs(.8, 1.6)); c.show("look", c.secs(.7, 1.3)); c.cells.append((col, on, c.t, c.rng.choice(c.PAINT)))
+    def wander(c):
+        """A short walk of random length, now and then a longer one. Any spot will do as a place to stop."""
+        far = c.rng.random() < .25; cols = c.rng.randint(8, 16) if far and c.weeks > 40 else c.rng.randint(3, 7)
+        d = c.dir if c.rng.random() < .6 else -c.dir
+        if not 0 <= round((c.x + d * 22 - c.x0 - 6) / c.step) + d * cols < c.weeks - 1: d = -d
+        col = min(max(round((c.x + d * 22 - c.x0 - 6) / c.step) + d * cols, 0), c.weeks - 2)
+        c.go(c.stand(col) - d * 22)
+
+    def tap(c):
+        """Fills the one cell under the paw. Sometimes a second touch clears it, sometimes it is left to fade."""
+        if c.ahead() is None: c.turn(-c.dir)
+        col, row = c.ahead(), c.row
+        c.show("tap1", c.secs(.5, .9)); on = c.t; c.show("tap2", .5); c.show("sit", c.secs(2.5, 5))
+        again = c.rng.random() < .5
+        if again: c.show("tap1", .6)
+        c.cells.append((col, row, on, c.t, c.rng.choice(c.PAINT)))
+        if again: c.show("tap2", .5)
+        c.show("sit", c.secs(1.5, 4))
+
+    def hop(c, row):
+        """Jumps to another row, two columns along."""
+        if c.ahead(2) is None: c.turn(-c.dir)
+        c.show("crouch", c.secs(.9, 1.6)); a, b = c.row * c.step, row * c.step; secs = .5 + abs(b - a) / 200
+        c.lift += [(c.t, a), (c.t + secs * .4, min(a, b) - 8), (c.t + secs, b)]
+        c.x += c.dir * 2 * c.step; c.row = row; c.show("jump", secs); c.show("sit", c.secs(1, 2.5))
+
+    def explore(c):
+        """Climbs down to a random box in the map, plays with it, and climbs back out."""
+        row = c.rng.randint(1, 6)
+        if row > 3: c.hop(row // 2)
+        c.hop(row); c.tap(); c.rest(c.rng.choice(("lick", "sit", "look")))
+        if c.rng.random() < .4: c.wander(); c.tap()
+        if row > 3: c.hop(row // 2)
+        c.hop(0)
 
     def nap(c, secs):
-        c.show("sit", c.secs(1.5, 2.5)); c.naps.append((c.t, c.t + secs, c.x + c.dir * 16)); c.show("nap", secs)
-        c.show("stretch", c.secs(1.6, 2.2)); c.show("sit", c.secs(1.2, 2))
+        c.show("sit", c.secs(1.5, 3)); c.naps.append((c.t, c.t + secs, c.x + c.dir * 16)); c.show("nap", secs)
+        c.show("stretch", c.secs(1.6, 2.4)); c.show("sit", c.secs(2, 4))
 
-    def pause(c, kind):
-        if kind == "lick": c.show("sit", c.secs(.6, 1.2)); c.show("lick", c.secs(2.4, 4)); c.show("sit", c.secs(.6, 1.4))
-        elif kind == "look": c.show("sit", c.secs(.8, 1.6)); c.show("look", c.secs(.8, 1.6)); c.show("sit", c.secs(.5, 1.2))
-        elif kind == "stretch": c.show("stretch", c.secs(1.6, 2.2))
-        else: c.show("sit", c.secs(2, 4))
-
-    def stroll(c, right, *stops):
-        """Walks right into one corner, stopping on the way at places picked at random."""
-        d, corner = (1, c.weeks - 1) if right else (-1, 0)
-        c.go(c.x + d * 12); start, end = c.x, c.stand(corner) - d * 22; room = (end - start) / (len(stops) + 1)
-        for i, kind in enumerate(stops):
-            x = start + room * (i + c.rng.uniform(.55, 1.1))
-            if (x - c.x) * d < 8: x = c.x + d * 8
-            col = round((x + d * 22 - c.x0 - 6) / c.step)
-            if kind == "pounce" and (c.stand(col) - d * 62 - c.x) * d > 0: c.pounce(col)
-            elif kind in ("tap", "pounce"): c.tap(col)
-            else: c.go(x); c.pause(kind)
+    def rest(c, kind):
+        if kind == "lick":
+            c.show("sit", c.secs(.8, 2)); c.show("lick", c.secs(3, 6))
+            if c.rng.random() < .5: c.show("look", c.secs(.8, 1.6)); c.show("lick", c.secs(2, 4))
+            c.show("sit", c.secs(1.5, 4))
+        elif kind == "look": c.show("sit", c.secs(2, 4)); c.show("look", c.secs(1.2, 2.5)); c.show("sit", c.secs(2, 5))
+        elif kind == "stretch": c.show("stretch", c.secs(1.8, 2.6)); c.show("sit", c.secs(2, 4))
+        else: c.show("sit", c.secs(5, 11))
 
     def routine(c):
-        n, home, wide = c.weeks, c.x, c.weeks > 40
+        home = c.x
         if c.mood == "asleep":
             c.naps.append((0, 24, c.x + 16)); c.show("nap", 24)
             return c
         if c.mood == "sleepy":
-            c.naps.append((0, 26, c.x + 16)); c.show("nap", 26); c.show("stretch", 2); c.pause("lick")
-            c.go(c.x + c.rng.choice((-1, 1)) * n * c.step * c.rng.uniform(.15, .25)); c.pause("look"); c.pause("sit")
-        elif c.mood == "calm":
-            c.stroll(True, "sit", *["lick"] * wide); c.tap(n - 1); c.nap(12)
-            c.stroll(False, "look", *["sit", "stretch"] * wide); c.tap(0); c.pause("sit")
-        else:
-            out, back = ["tap", "look"], ["pounce", "lick", "tap", "pounce", "stretch"]
-            c.rng.shuffle(out); c.rng.shuffle(back)
-            c.stroll(True, *out[:2 if wide else 1]); c.tap(n - 1)
-            c.stroll(False, *back[:4 if wide else 2]); c.tap(0)
-        c.go(home)
-        if c.dir < 0: c.show("look", 1); c.face(1)
-        c.show("sit", c.secs(.6, 1.2))
+            c.naps.append((0, 30, c.x + 16)); c.show("nap", 30); acts = ["stretch", "lick", "sit"]; walks = 1
+        elif c.mood == "calm": acts = ["lick", "sit", "look", "tap", "nap", "lick", "sit", "explore", "stretch", "nap"]; walks = 4
+        else: acts = ["tap", "tap", "explore", "explore", "lick", "lick", "lick", "sit", "sit", "look", "stretch", "nap"]; walks = 6
+        if c.mood != "sleepy": c.rng.shuffle(acts)
+        walk = set(c.rng.sample(range(len(acts)), walks))
+        for i, a in enumerate(acts):
+            if i in walk: c.wander()
+            if a == "nap": c.nap(c.secs(9, 14))
+            elif a in ("tap", "explore"): getattr(c, a)()
+            else: c.rest(a)
+        c.go(home); c.x = home; c.turn(1); c.show("sit", c.secs(1.5, 3))
         return c
 
     def draw(c, s, y0):
@@ -325,8 +346,8 @@ class Cat:
             for a, b in spans: ks[round(b / T * 100, 3)] = 0
             for a, b in spans: ks[round(a / T * 100, 3)] = 1
             css.append(f"@keyframes {name}{{{''.join(f'{k}%{{opacity:{v}}}' for k, v in sorted(ks.items()))}}}.{name}{{animation:{name} {secs:.2f}s step-end infinite}}")
-        for i, (col, on, off, colour) in enumerate(c.cells):  # a flat fill, exactly the size of the cell
-            s.add(f'<rect class="q{i}" opacity="0" x="{c.x0 + col * c.step:.1f}" y="{y0}" width="12" height="12" rx="2" fill="{colour}"/>')
+        for i, (col, row, on, off, colour) in enumerate(c.cells):  # a flat fill, exactly the size of the cell
+            s.add(f'<rect class="q{i}" opacity="0" x="{c.x0 + col * c.step:.1f}" y="{y0 + row * c.step}" width="12" height="12" rx="2" fill="{colour}"/>')
             css.append(f"@keyframes q{i}{{0%,{pc(on)}{{opacity:0}}{pc(on + .15)},{pc(off)}{{opacity:1}}{pc(off + .3)},100%{{opacity:0}}}}.q{i}{{animation:q{i} {T:.2f}s linear infinite}}")
         for i, (a, b, x) in enumerate(c.naps):
             s.add(f'<g class="n{i}" opacity="0">')
@@ -391,8 +412,8 @@ def activity(d, small):
         for i, c in enumerate(HEAT): s.rect(e - 34 - (5 - i) * 15 - 3, y - 10, 12, 12, c, 2)
         s.text("less", e - 34 - 5 * 15 - 9, y, 12, DIM, anchor="r")
     idle = (today - dt.date.fromisoformat(max(days, default="2000-01-01"))).days
-    cat = Cat(f"{today}/{sum(days.values())}", x0, step, weeks, idle).routine(); css = cat.draw(s, y0)
-    doing = {"asleep": "is fast asleep on top", "sleepy": "naps on top"}.get(cat.mood, "wanders along the top, tapping cells and licking its paws")
+    cat = Cat(f"{today}/{sum(days.values())}", x0, step, weeks, idle, len(shown) - 7 * (weeks - 1)).routine(); css = cat.draw(s, y0)
+    doing = {"asleep": "is fast asleep on top", "sleepy": "naps on top"}.get(cat.mood, "potters about, tapping cells, licking its paws and napping")
     s.save(f"activity{'-small' * small}.svg", W, y + 20, f"Contribution calendar: {total} contributions. A cat {doing}.", css)
 
 
