@@ -229,12 +229,12 @@ class Cat:
 
     An image on GitHub cannot run scripts, so the whole routine is worked out here and written as one long CSS loop.
     The same day and the same activity always give the same routine, so nothing is redrawn without a reason."""
-    SPEED = 46
     PAINT = (AMBER, RUST, BLUE, ROSE)
 
     def __init__(c, seed, x0, step, weeks):
         c.rng, c.x0, c.step, c.weeks = random.Random(seed), x0, step, weeks
-        c.t, c.dir, c.x = 0, 1, x0 + (weeks - 3) * step + 6
+        c.t, c.dir, c.x = 0, 1, x0 + 3 * step + 6
+        c.speed = 62 if weeks > 40 else 42
         c.pos, c.turns, c.lift, c.shown, c.cells, c.naps = [(0, c.x)], [(0, 1)], [(0, 0)], {}, [], []
 
     def stand(c, col): return c.x0 + col * c.step + 6
@@ -248,20 +248,20 @@ class Cat:
 
     def go(c, x):
         if abs(x - c.x) < 2: return
-        c.face(1 if x > c.x else -1); secs = abs(x - c.x) / c.SPEED; c.x = x; c.show("walk", secs)
+        c.face(1 if x > c.x else -1); secs = abs(x - c.x) / c.speed; c.x = x; c.show("walk", secs)
 
     def tap(c, col):
         """One touch fills the cell under the paw, a second touch clears it."""
         d = 1 if c.stand(col) > c.x else -1
         c.go(c.stand(col) - d * 22); c.face(d)
-        c.show("tap1", .6); on = c.t; c.show("tap2", .4); c.show("sit", 2.4)
-        c.show("tap1", .5); c.cells.append((col, on, c.t, c.rng.choice(c.PAINT))); c.show("tap2", .4); c.show("sit", .9)
+        c.show("tap1", .4); on = c.t; c.show("tap2", .4); c.show("sit", .9)
+        c.show("tap1", .35); c.cells.append((col, on, c.t, c.rng.choice(c.PAINT))); c.show("tap2", .35)
 
     def pounce(c, col):
         d = 1 if c.stand(col) > c.x else -1
-        c.go(c.stand(col) - d * 62); c.face(d); c.show("crouch", 1.1)
+        c.go(c.stand(col) - d * 62); c.face(d); c.show("crouch", .8)
         c.lift += [(c.t, 0), (c.t + .28, -9), (c.t + .55, 0)]; c.x += d * 40; c.show("jump", .55)
-        on = c.t; c.show("tap2", .6); c.show("look", .9); c.show("sit", 1.2); c.cells.append((col, on, c.t, c.rng.choice(c.PAINT)))
+        on = c.t; c.show("tap2", .5); c.show("look", .8); c.cells.append((col, on, c.t, c.rng.choice(c.PAINT)))
 
     def rest(c, col, script):
         c.go(c.stand(col))
@@ -270,15 +270,16 @@ class Cat:
             c.show(pose, secs)
 
     def routine(c):
+        """Walking comes first: it sets off at once, crosses the map between stops, and only rests briefly."""
         n, home = c.weeks, c.x
-        scripts = dict(lick=(("sit", .6), ("lick", 3), ("look", .9), ("lick", 1.5), ("sit", .7)), look=(("sit", .9), ("look", 1.2), ("sit", .9), ("look", .8)),
-                       stretch=(("stretch", 1.8), ("sit", 1)), nap=(("sit", .8), ("nap", 10), ("stretch", 1.6)))
-        acts = ["tap", "tap", "tap", "pounce", "pounce", "lick", "look", "stretch"]
-        c.rng.shuffle(acts); acts.insert(0, "nap"); acts.insert(5, "nap"); col = n - 3 - c.rng.randint(4, 6); c.tap(col)
-        for a in acts:
-            col = c.rng.choice([k for k in range(4, n - 4) if n // 7 <= abs(k - col) <= (n // 5 if a == "nap" else n // 2)])  # naps happen close by
+        scripts = dict(lick=(("lick", 2.4),), look=(("sit", .5), ("look", .9)), stretch=(("stretch", 1.3),), nap=(("nap", 5), ("stretch", 1)))
+        acts = ["tap", "tap", "pounce", "pounce", "lick", "look", "stretch"]
+        c.rng.shuffle(acts); acts.insert(0, "tap"); acts.insert(3, "nap"); right = True
+        for a in acts:  # aim for the far side each time, so it covers the whole map
+            col = c.rng.randint(n * 5 // 8, n - 5) if right else c.rng.randint(4, n * 3 // 8)
+            right = not right
             c.rest(col, scripts[a]) if a in scripts else getattr(c, a)(col)
-        c.go(home); c.face(1); c.show("sit", 1)
+        c.go(home); c.face(1); c.show("sit", .4)
         return c
 
     def draw(c, s, y0):
