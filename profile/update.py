@@ -160,7 +160,7 @@ class Svg:
         defs = "".join(f'<path id="{f}{ord(c)}" d="{G[f][c]}"/>' for f, c in sorted(s.used))
         (HERE / name).write_text(
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" role="img" aria-labelledby="t"><title id="t">{title}</title>'
-            f'<defs>{defs}</defs><style>@media (prefers-reduced-motion:no-preference){{{css}}}</style>'
+            f'<defs>{defs}</defs><style>{css}</style>'
             f'<rect x=".5" y=".5" width="{w - 1}" height="{h - 1}" rx="8" fill="{BG}" stroke="{LINE}"/>{"".join(s.out)}</svg>', encoding="utf-8")
 
 
