@@ -3,9 +3,11 @@
   python profile/update.py              fetch from GitHub (needs GITHUB_TOKEN), then draw
   python profile/update.py data.json    draw from a saved data file
 """
-import datetime as dt, json, os, sys, urllib.error, urllib.request
+import datetime as dt, json, os, random, sys, urllib.error, urllib.request
 from collections import Counter
 from pathlib import Path
+
+from cat import POSES
 
 # ---------- edit these ----------
 USER = "SumanBR321"
@@ -223,17 +225,109 @@ def header(d, small):
     s.save(f"header{'-small' * small}.svg", W, H, f"{NAME}. {ROLE}. {BIO} A line-drawn cat in glasses and headphones {'naps' if asleep else 'codes'} at a laptop.", css)
 
 
-KIT = dict(
-    a="...........#..#.\n#..........####.\n#.........#####.\n##........##.##.\n.#..###########.\n.#############..\n..############..\n..###########...\n..#.#.....#.#...\n.#...#...#...#..",
-    b="...........#..#.\n.#.........####.\n##........#####.\n#.........##.##.\n##..###########.\n.#############..\n..############..\n..###########...\n...##.....##....\n...#.......#....",
-    c="......#..#.\n......####.\n......#.#.#\n......####.\n.....####..\n....#####..\n...######..\n#..######..\n##.######..\n.#######.#.",
-    d="......#..#.\n......####.\n......#.#.#\n......####.\n.....####..\n....#####..\n#..######..\n##.######..\n.#.######..\n.#######.#.")
+class Cat:
+    """Acts out a random routine along the top of the heat map: strolls, stops, taps cells, pounces, licks a paw, naps.
 
+    An image on GitHub cannot run scripts, so the whole routine is worked out here and written as one long CSS loop.
+    The same day and the same activity always give the same routine, so nothing is redrawn without a reason."""
+    PX, SPEED = 3, 46
+    INK = {"#": SAND, "+": "#9e885c", "w": "#fff8e2", "o": BG}
+    MOVES = dict(walk=("walk1", "walk2", .4), sit=("sit1", "sit2", 1.6), lick=("lick1", "lick2", .5), nap=("nap1", "nap2", 2.4),
+                 tap1=("tap1",), tap2=("tap2",), stretch=("stretch",), crouch=("crouch",), jump=("jump",), look=("look",))
 
-def kitten(s, key, x, base, px=2):
-    rows = KIT[key].split("\n")
-    s.add('<path shape-rendering="crispEdges" fill="%s" d="%s"/>' % (SAND, "".join(
-        f"M{x + i * px:g} {base - (len(rows) - j) * px:g}h{px}v{px}h-{px}z" for j, r in enumerate(rows) for i, c in enumerate(r) if c == "#")))
+    def __init__(c, seed, x0, step, heights):
+        c.rng, c.x0, c.step, c.heights = random.Random(seed), x0, step, heights
+        c.t, c.dir, c.x = 0, 1, x0 + (len(heights) - 3) * step + 6
+        c.pos, c.turns, c.lift, c.shown, c.cells, c.naps = [(0, c.x)], [(0, 1)], [(0, 0)], {}, [], []
+
+    def stand(c, col): return c.x0 + col * c.step + 6
+
+    def show(c, pose, secs):
+        c.shown.setdefault(pose, []).append((c.t, c.t + secs)); c.t += secs
+        c.pos.append((c.t, c.x))
+
+    def face(c, d):
+        if d != c.dir: c.dir = d; c.turns.append((c.t, d))
+
+    def go(c, x):
+        if abs(x - c.x) < 2: return
+        c.face(1 if x > c.x else -1); secs = abs(x - c.x) / c.SPEED; c.x = x; c.show("walk", secs)
+
+    def light(c, col, rows, at):
+        for i in range(min(rows, c.heights[col])): c.cells.append((col, i, at + i * .13))
+
+    def tap(c, col):
+        d = 1 if c.stand(col) > c.x else -1
+        c.go(c.stand(col) - d * 22); c.face(d)
+        c.show("tap1", .6); c.light(col, c.rng.randint(3, 7), c.t); c.show("tap2", .35); c.show("tap1", .3); c.show("tap2", .3); c.show("sit", 2.4)
+
+    def pounce(c, col):
+        d = 1 if c.stand(col) > c.x else -1
+        c.go(c.stand(col) - d * 62); c.face(d); c.show("crouch", 1.1)
+        c.lift += [(c.t, 0), (c.t + .28, -15), (c.t + .55, 0)]; c.x += d * 40; c.show("jump", .55)
+        for k in (0, -1, 1): c.light(col + k, 3 - abs(k), c.t + abs(k) * .12)
+        c.show("tap2", .5); c.show("look", .8); c.show("sit", 1.2)
+
+    def rest(c, col, script):
+        c.go(c.stand(col))
+        for pose, secs in script:
+            if pose == "nap": c.naps.append((c.t, c.t + secs, c.x + c.dir * 16))
+            c.show(pose, secs)
+
+    def routine(c):
+        n, home = len(c.heights), c.x
+        scripts = dict(lick=(("sit", .6), ("lick", 3), ("look", .9), ("lick", 1.5), ("sit", .7)), look=(("sit", .9), ("look", 1.2), ("sit", .9), ("look", .8)),
+                       stretch=(("stretch", 1.8), ("sit", 1)), nap=(("sit", .8), ("nap", 6.5), ("stretch", 1.6)))
+        acts = ["tap", "tap", "tap", "pounce", "pounce", *scripts]
+        c.rng.shuffle(acts); col = n - 3 - c.rng.randint(4, 6); c.tap(col)
+        for a in acts:
+            col = c.rng.choice([k for k in range(4, n - 4) if n // 7 <= abs(k - col) <= n // 2])
+            c.rest(col, scripts[a]) if a in scripts else getattr(c, a)(col)
+        c.go(home); c.face(1); c.show("sit", 1)
+        return c
+
+    def draw(c, s, y0):
+        """Adds the cat and its lit cells to the drawing and returns the CSS that moves them."""
+        T, css = c.t, []
+        pc = lambda t: f"{min(max(t / T, 0), 1) * 100:.3f}%"
+
+        def steps(name, spans):
+            ks = {0.0: 0}
+            for a, b in spans: ks[round(b / T * 100, 3)] = 0
+            for a, b in spans: ks[round(a / T * 100, 3)] = 1
+            css.append(f"@keyframes {name}{{{''.join(f'{k}%{{opacity:{v}}}' for k, v in sorted(ks.items()))}}}.{name}{{animation:{name} {T:.2f}s step-end infinite}}")
+        for i, (col, row, t) in enumerate(c.cells):  # a tapped cell glows, goes hollow, then fades back
+            s.add(f'<rect class="q{i}" opacity="0" x="{c.x0 + col * c.step + 1:.1f}" y="{y0 + row * c.step + 1}" width="10" height="10" rx="2" fill="#ffd76a" stroke="#ffd76a" stroke-width="2"/>')
+            hot, hollow = "fill:#ffd76a;stroke:#ffd76a;stroke-width:4", f"fill:{BG};stroke:{AMBER};stroke-width:2"
+            css.append(f"@keyframes q{i}{{0%,{pc(t)}{{opacity:0;{hot}}}{pc(t + .06)},{pc(t + .4)}{{opacity:1;{hot}}}{pc(t + .75)},{pc(t + 2.4)}{{opacity:1;{hollow}}}{pc(t + 3.3)},100%{{opacity:0;{hollow}}}}}"
+                       f".q{i}{{animation:q{i} {T:.2f}s linear infinite}}")
+        for i, (a, b, x) in enumerate(c.naps):
+            s.add(f'<g class="n{i}" opacity="0">')
+            for k in range(3): s.add(f'<g class="z{k}">'); s.text("z", x + k * 9, y0 - 28 - k * 9, 11 + k * 2, GREEN, True); s.add("</g>")
+            s.add("</g>"); steps(f"n{i}", [(a, b)])
+        css.append("@keyframes zz{0%,100%{opacity:.1}50%{opacity:1}}" + "".join(f".z{k}{{animation:zz 2.4s ease-in-out {k * .4:.1f}s infinite}}" for k in range(3)))
+        s.add(f'<g transform="translate(0 {y0 - 1})"><g class="cx" transform="translate({c.pos[0][1]:.1f} 0)"><g class="cy"><g class="cf">')
+        for pose, spans in c.shown.items():
+            frames = c.MOVES[pose]
+            s.add(f'<g class="m-{pose}"' + ("" if pose == "sit" else ' opacity="0"') + ">")
+            for j, f in enumerate(frames[:2]):
+                s.add(f'<g class="f{j}-{pose}"' + (' opacity="0"' if j else "") + ">"); c.sprite(s, f); s.add("</g>")
+            s.add("</g>"); steps(f"m-{pose}", spans)
+            if len(frames) == 3:
+                css.append(f".f0-{pose}{{animation:f0 {frames[2]}s step-end infinite}}.f1-{pose}{{animation:f1 {frames[2]}s step-end infinite}}")
+        s.add("</g></g></g></g>")
+        css.append("@keyframes f0{0%{opacity:1}50%,100%{opacity:0}}@keyframes f1{0%{opacity:0}50%,100%{opacity:1}}.cf{transform-origin:0 0}")
+        path = lambda pts, f: "".join(f"{k}{{transform:{f(v)}}}" for k, v in {pc(t): v for t, v in pts}.items())
+        css.append(f"@keyframes cx{{{path(c.pos, lambda v: f'translateX({v:.1f}px)')}}}.cx{{animation:cx {T:.2f}s linear infinite}}")
+        css.append(f"@keyframes cy{{{path(c.lift + [(T, 0)], lambda v: f'translateY({v}px)')}}}.cy{{animation:cy {T:.2f}s ease-out infinite}}")
+        css.append(f"@keyframes cf{{{path(c.turns + [(T, 1)], lambda v: f'scaleX({v})')}}}.cf{{animation:cf {T:.2f}s step-end infinite}}")
+        return "".join(css)
+
+    def sprite(c, s, name):
+        rows, p = POSES[name].strip("\n").split("\n"), c.PX
+        for ink, colour in c.INK.items():
+            d = "".join(f"M{i * p - 27} {(j - len(rows)) * p}h{p}v{p}h-{p}z" for j, r in enumerate(rows) for i, ch in enumerate(r) if ch == ink)
+            if d: s.add(f'<path shape-rendering="crispEdges" fill="{colour}" d="{d}"/>')
 
 
 def activity(d, small):
@@ -259,17 +353,9 @@ def activity(d, small):
         e = W - x0; s.text("more", e, y, 12, DIM, anchor="r")
         for i, c in enumerate(HEAT): s.rect(e - 34 - (5 - i) * 15 - 3, y - 10, 12, 12, c, 2)
         s.text("less", e - 34 - 5 * 15 - 9, y, 12, DIM, anchor="r")
-    end, dist = W - x0 - 26, W - x0 + 20
-    s.add('<g class="w"><g class="wk"><g class="wa">'); kitten(s, "a", end - 6, y0 - 3); s.add('</g><g class="wb" opacity="0">'); kitten(s, "b", end - 6, y0 - 3)
-    s.add('</g></g></g><g class="si"><g class="sa">'); kitten(s, "c", end, y0 - 3); s.add('</g><g class="sb" opacity="0">'); kitten(s, "d", end, y0 - 3); s.add("</g></g>")
-    s.out.insert(0, f'<clipPath id="c"><rect width="{W}" height="400" rx="8"/></clipPath><style>.wk{{opacity:0}}</style><g clip-path="url(#c)">'); s.add("</g>")
-    T = 16 if small else 24
-    css = (f"@keyframes w{{0%{{transform:translateX(-{dist:.0f}px)}}64%,82%{{transform:none}}88%,100%{{transform:translateX(80px)}}}}"
-           "@keyframes on{0%{opacity:1}64%{opacity:0}82%,100%{opacity:1}}@keyframes off{0%{opacity:0}64%{opacity:1}82%,100%{opacity:0}}"
-           "@keyframes p{0%{opacity:1}50%{opacity:0}}@keyframes r{0%{opacity:0}50%{opacity:1}}@keyframes u{0%{opacity:1}70%{opacity:0}85%{opacity:1}}@keyframes v{0%{opacity:0}70%{opacity:1}85%{opacity:0}}"
-           f".w{{animation:w {T}s linear infinite}}.wk{{animation:on {T}s step-end infinite}}.si{{animation:off {T}s step-end infinite}}"
-           ".wa{animation:p .5s step-end infinite}.wb{animation:r .5s step-end infinite}.sa{animation:u 3s step-end infinite}.sb{animation:v 3s step-end infinite}")
-    s.save(f"activity{'-small' * small}.svg", W, y + 20, f"Contribution calendar: {total} contributions. A kitten walks along the top and sits down at today.", css)
+    heights = [min(7, len(shown) - 7 * w) for w in range(weeks)]
+    css = Cat(f"{today}/{sum(days.values())}", x0, step, heights).routine().draw(s, y0)
+    s.save(f"activity{'-small' * small}.svg", W, y + 20, f"Contribution calendar: {total} contributions. A cat wanders along the top, tapping cells, licking its paws and napping.", css)
 
 
 def stats(d, small):
