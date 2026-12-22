@@ -226,18 +226,19 @@ def header(d, small):
 
 
 class Cat:
-    """Acts out a random routine along the top of the heat map: strolls, stops, taps cells, pounces, licks a paw, naps.
+    """Acts out a random routine along the top of the heat map: strolls, stops, taps a cell, pounces, licks a paw, naps.
 
     An image on GitHub cannot run scripts, so the whole routine is worked out here and written as one long CSS loop.
     The same day and the same activity always give the same routine, so nothing is redrawn without a reason."""
     PX, SPEED = 3, 46
+    PAINT = (AMBER, RUST, BLUE, ROSE)
     INK = {"#": SAND, "+": "#9e885c", "w": "#fff8e2", "o": BG}
     MOVES = dict(walk=("walk1", "walk2", .4), sit=("sit1", "sit2", 1.6), lick=("lick1", "lick2", .5), nap=("nap1", "nap2", 2.4),
                  tap1=("tap1",), tap2=("tap2",), stretch=("stretch",), crouch=("crouch",), jump=("jump",), look=("look",))
 
-    def __init__(c, seed, x0, step, heights):
-        c.rng, c.x0, c.step, c.heights = random.Random(seed), x0, step, heights
-        c.t, c.dir, c.x = 0, 1, x0 + (len(heights) - 3) * step + 6
+    def __init__(c, seed, x0, step, weeks):
+        c.rng, c.x0, c.step, c.weeks = random.Random(seed), x0, step, weeks
+        c.t, c.dir, c.x = 0, 1, x0 + (weeks - 3) * step + 6
         c.pos, c.turns, c.lift, c.shown, c.cells, c.naps = [(0, c.x)], [(0, 1)], [(0, 0)], {}, [], []
 
     def stand(c, col): return c.x0 + col * c.step + 6
@@ -253,20 +254,18 @@ class Cat:
         if abs(x - c.x) < 2: return
         c.face(1 if x > c.x else -1); secs = abs(x - c.x) / c.SPEED; c.x = x; c.show("walk", secs)
 
-    def light(c, col, rows, at):
-        for i in range(min(rows, c.heights[col])): c.cells.append((col, i, at + i * .13))
-
     def tap(c, col):
+        """One touch fills the cell under the paw, a second touch clears it."""
         d = 1 if c.stand(col) > c.x else -1
         c.go(c.stand(col) - d * 22); c.face(d)
-        c.show("tap1", .6); c.light(col, c.rng.randint(3, 7), c.t); c.show("tap2", .35); c.show("tap1", .3); c.show("tap2", .3); c.show("sit", 2.4)
+        c.show("tap1", .6); on = c.t; c.show("tap2", .4); c.show("sit", 2.4)
+        c.show("tap1", .5); c.cells.append((col, on, c.t, c.rng.choice(c.PAINT))); c.show("tap2", .4); c.show("sit", .9)
 
     def pounce(c, col):
         d = 1 if c.stand(col) > c.x else -1
         c.go(c.stand(col) - d * 62); c.face(d); c.show("crouch", 1.1)
         c.lift += [(c.t, 0), (c.t + .28, -15), (c.t + .55, 0)]; c.x += d * 40; c.show("jump", .55)
-        for k in (0, -1, 1): c.light(col + k, 3 - abs(k), c.t + abs(k) * .12)
-        c.show("tap2", .5); c.show("look", .8); c.show("sit", 1.2)
+        on = c.t; c.show("tap2", .6); c.show("look", .9); c.show("sit", 1.2); c.cells.append((col, on, c.t, c.rng.choice(c.PAINT)))
 
     def rest(c, col, script):
         c.go(c.stand(col))
@@ -275,13 +274,13 @@ class Cat:
             c.show(pose, secs)
 
     def routine(c):
-        n, home = len(c.heights), c.x
+        n, home = c.weeks, c.x
         scripts = dict(lick=(("sit", .6), ("lick", 3), ("look", .9), ("lick", 1.5), ("sit", .7)), look=(("sit", .9), ("look", 1.2), ("sit", .9), ("look", .8)),
-                       stretch=(("stretch", 1.8), ("sit", 1)), nap=(("sit", .8), ("nap", 6.5), ("stretch", 1.6)))
-        acts = ["tap", "tap", "tap", "pounce", "pounce", *scripts]
-        c.rng.shuffle(acts); col = n - 3 - c.rng.randint(4, 6); c.tap(col)
+                       stretch=(("stretch", 1.8), ("sit", 1)), nap=(("sit", .8), ("nap", 10), ("stretch", 1.6)))
+        acts = ["tap", "tap", "tap", "pounce", "pounce", "lick", "look", "stretch"]
+        c.rng.shuffle(acts); acts.insert(0, "nap"); acts.insert(5, "nap"); col = n - 3 - c.rng.randint(4, 6); c.tap(col)
         for a in acts:
-            col = c.rng.choice([k for k in range(4, n - 4) if n // 7 <= abs(k - col) <= n // 2])
+            col = c.rng.choice([k for k in range(4, n - 4) if n // 7 <= abs(k - col) <= (n // 5 if a == "nap" else n // 2)])  # naps happen close by
             c.rest(col, scripts[a]) if a in scripts else getattr(c, a)(col)
         c.go(home); c.face(1); c.show("sit", 1)
         return c
@@ -296,11 +295,9 @@ class Cat:
             for a, b in spans: ks[round(b / T * 100, 3)] = 0
             for a, b in spans: ks[round(a / T * 100, 3)] = 1
             css.append(f"@keyframes {name}{{{''.join(f'{k}%{{opacity:{v}}}' for k, v in sorted(ks.items()))}}}.{name}{{animation:{name} {T:.2f}s step-end infinite}}")
-        for i, (col, row, t) in enumerate(c.cells):  # a tapped cell glows, goes hollow, then fades back
-            s.add(f'<rect class="q{i}" opacity="0" x="{c.x0 + col * c.step + 1:.1f}" y="{y0 + row * c.step + 1}" width="10" height="10" rx="2" fill="#ffd76a" stroke="#ffd76a" stroke-width="2"/>')
-            hot, hollow = "fill:#ffd76a;stroke:#ffd76a;stroke-width:4", f"fill:{BG};stroke:{AMBER};stroke-width:2"
-            css.append(f"@keyframes q{i}{{0%,{pc(t)}{{opacity:0;{hot}}}{pc(t + .06)},{pc(t + .4)}{{opacity:1;{hot}}}{pc(t + .75)},{pc(t + 2.4)}{{opacity:1;{hollow}}}{pc(t + 3.3)},100%{{opacity:0;{hollow}}}}}"
-                       f".q{i}{{animation:q{i} {T:.2f}s linear infinite}}")
+        for i, (col, on, off, colour) in enumerate(c.cells):  # a flat fill, exactly the size of the cell
+            s.add(f'<rect class="q{i}" opacity="0" x="{c.x0 + col * c.step:.1f}" y="{y0}" width="12" height="12" rx="2" fill="{colour}"/>')
+            css.append(f"@keyframes q{i}{{0%,{pc(on)}{{opacity:0}}{pc(on + .15)},{pc(off)}{{opacity:1}}{pc(off + .3)},100%{{opacity:0}}}}.q{i}{{animation:q{i} {T:.2f}s linear infinite}}")
         for i, (a, b, x) in enumerate(c.naps):
             s.add(f'<g class="n{i}" opacity="0">')
             for k in range(3): s.add(f'<g class="z{k}">'); s.text("z", x + k * 9, y0 - 28 - k * 9, 11 + k * 2, GREEN, True); s.add("</g>")
@@ -353,8 +350,7 @@ def activity(d, small):
         e = W - x0; s.text("more", e, y, 12, DIM, anchor="r")
         for i, c in enumerate(HEAT): s.rect(e - 34 - (5 - i) * 15 - 3, y - 10, 12, 12, c, 2)
         s.text("less", e - 34 - 5 * 15 - 9, y, 12, DIM, anchor="r")
-    heights = [min(7, len(shown) - 7 * w) for w in range(weeks)]
-    css = Cat(f"{today}/{sum(days.values())}", x0, step, heights).routine().draw(s, y0)
+    css = Cat(f"{today}/{sum(days.values())}", x0, step, weeks).routine().draw(s, y0)
     s.save(f"activity{'-small' * small}.svg", W, y + 20, f"Contribution calendar: {total} contributions. A cat wanders along the top, tapping cells, licking its paws and napping.", css)
 
 
